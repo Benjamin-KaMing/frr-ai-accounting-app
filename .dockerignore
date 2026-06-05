@@ -1,0 +1,9 @@
+node_modules
+.next
+.next-*
+.local-postgres-data
+storage/uploads/*
+!storage/uploads/.gitkeep
+.env
+*.log
+coverage

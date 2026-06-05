@@ -1,0 +1,292 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  ORDINARY_USER
+  MIC_FINANCE
+  TECHNOLOGY_ADMIN
+}
+
+enum TicketType {
+  EXPENSE_CLAIM
+  SUPPLIER_INVOICE
+  BANK_TRANSACTION
+  OTHER
+}
+
+enum TicketStatus {
+  DRAFT
+  SUBMITTED
+  AI_REVIEWING
+  NEEDS_CLARIFICATION
+  READY_FOR_MIC_REVIEW
+  APPROVED
+  REJECTED
+  POSTED
+}
+
+enum EvidenceStatus {
+  UPLOADED
+  EXTRACTING
+  NEEDS_CLARIFICATION
+  READY_FOR_MIC_REVIEW
+  APPROVED
+  REJECTED
+  POSTED
+}
+
+enum AgentJobStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CLARIFICATION_REQUESTED
+}
+
+enum JournalStatus {
+  DRAFT
+  POSTED
+  VOID
+}
+
+model User {
+  id           String    @id @default(uuid())
+  email        String    @unique
+  name         String
+  role         UserRole
+  disabled     Boolean   @default(false)
+  passwordHash String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  uploads      UploadedFile[]
+  tickets      Ticket[]
+  approvals    ApprovalRequest[] @relation("ApprovalRequester")
+  micApprovals ApprovalRequest[] @relation("ApprovalMic")
+}
+
+model Entity {
+  id        String   @id @default(uuid())
+  name      String
+  sfcCeNo   String?
+  baseCcy   String   @default("HKD")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  evidenceItems EvidenceItem[]
+  tickets       Ticket[]
+  accounts      ChartOfAccount[]
+  journalEntries JournalEntry[]
+  frrSnapshots  FrrSnapshot[]
+}
+
+model Ticket {
+  id              String       @id @default(uuid())
+  entityId        String
+  requesterId     String
+  type            TicketType
+  status          TicketStatus @default(DRAFT)
+  title           String
+  description     String?
+  transactionDate DateTime?
+  amount          Decimal?     @db.Decimal(18, 2)
+  currency        String       @default("HKD")
+  paymentMethod   String?
+  paidBy          String?
+  category        String?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  entity        Entity            @relation(fields: [entityId], references: [id])
+  requester     User              @relation(fields: [requesterId], references: [id])
+  uploadedFiles UploadedFile[]
+  evidenceItems EvidenceItem[]
+  approvals     ApprovalRequest[]
+  journalEntries JournalEntry[]
+}
+
+model UploadedFile {
+  id           String   @id @default(uuid())
+  entityId     String?
+  ticketId     String?
+  uploadedById String
+  originalName String
+  mimeType     String
+  sizeBytes    Int
+  storagePath  String
+  sha256       String?
+  createdAt    DateTime @default(now())
+
+  uploadedBy User @relation(fields: [uploadedById], references: [id])
+  ticket     Ticket? @relation(fields: [ticketId], references: [id])
+  evidence   EvidenceItem?
+}
+
+model EvidenceItem {
+  id              String         @id @default(uuid())
+  entityId        String
+  ticketId        String?
+  uploadedFileId  String         @unique
+  status          EvidenceStatus @default(UPLOADED)
+  documentType    String?
+  documentDate    DateTime?
+  counterparty    String?
+  currency        String?
+  amount          Decimal?       @db.Decimal(18, 2)
+  extractedFacts  Json?
+  proposedTreatment Json?
+  clarificationQuestions Json?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  entity       Entity       @relation(fields: [entityId], references: [id])
+  ticket       Ticket?      @relation(fields: [ticketId], references: [id])
+  uploadedFile UploadedFile @relation(fields: [uploadedFileId], references: [id])
+  agentRuns    LlmRun[]
+  approvals    ApprovalRequest[]
+  journalEntry JournalEntry?
+}
+
+model AgentJob {
+  id         String         @id @default(uuid())
+  type       String
+  status     AgentJobStatus @default(PENDING)
+  payload    Json
+  result     Json?
+  error      String?
+  attempts   Int            @default(0)
+  createdAt  DateTime       @default(now())
+  startedAt  DateTime?
+  finishedAt DateTime?
+}
+
+model LlmRun {
+  id             String   @id @default(uuid())
+  evidenceItemId String?
+  role           String
+  model          String
+  promptVersion  String
+  input          Json
+  output         Json?
+  confidence     Decimal? @db.Decimal(5, 4)
+  createdAt      DateTime @default(now())
+
+  evidenceItem EvidenceItem? @relation(fields: [evidenceItemId], references: [id])
+}
+
+model ApprovalRequest {
+  id             String         @id @default(uuid())
+  evidenceItemId String
+  ticketId       String?
+  requesterId    String
+  micFinanceId   String?
+  status         ApprovalStatus @default(PENDING)
+  checklist      Json
+  comments       String?
+  createdAt      DateTime       @default(now())
+  decidedAt      DateTime?
+
+  evidenceItem EvidenceItem @relation(fields: [evidenceItemId], references: [id])
+  ticket       Ticket?      @relation(fields: [ticketId], references: [id])
+  requester    User         @relation("ApprovalRequester", fields: [requesterId], references: [id])
+  micFinance   User?        @relation("ApprovalMic", fields: [micFinanceId], references: [id])
+}
+
+model ChartOfAccount {
+  id        String   @id @default(uuid())
+  entityId  String
+  code      String
+  name      String
+  type      String
+  createdAt DateTime @default(now())
+
+  entity Entity @relation(fields: [entityId], references: [id])
+  lines  JournalEntryLine[]
+
+  @@unique([entityId, code])
+}
+
+model JournalEntry {
+  id             String        @id @default(uuid())
+  entityId       String
+  ticketId       String?
+  evidenceItemId String?       @unique
+  entryDate      DateTime
+  narration      String
+  status         JournalStatus @default(DRAFT)
+  createdAt      DateTime      @default(now())
+  postedAt       DateTime?
+
+  entity       Entity        @relation(fields: [entityId], references: [id])
+  ticket       Ticket?       @relation(fields: [ticketId], references: [id])
+  evidenceItem EvidenceItem? @relation(fields: [evidenceItemId], references: [id])
+  lines        JournalEntryLine[]
+}
+
+model JournalEntryLine {
+  id             String   @id @default(uuid())
+  journalEntryId String
+  accountId      String
+  debit          Decimal  @default(0) @db.Decimal(18, 2)
+  credit         Decimal  @default(0) @db.Decimal(18, 2)
+  description    String?
+
+  journalEntry JournalEntry   @relation(fields: [journalEntryId], references: [id])
+  account      ChartOfAccount @relation(fields: [accountId], references: [id])
+}
+
+model FrrRuleVersion {
+  id              String   @id @default(uuid())
+  sourceUrl       String
+  cap571nVersion  String
+  effectiveDate   DateTime
+  summary         String
+  rulesJson       Json
+  approvedBy      String?
+  approvedAt      DateTime?
+  createdAt       DateTime @default(now())
+
+  snapshots FrrSnapshot[]
+}
+
+model FrrSnapshot {
+  id             String   @id @default(uuid())
+  entityId       String
+  ruleVersionId  String
+  reportingDate  DateTime
+  status         String   @default("DRAFT")
+  form1Json      Json?
+  form2Json      Json?
+  form7Json      Json?
+  createdAt      DateTime @default(now())
+
+  entity      Entity         @relation(fields: [entityId], references: [id])
+  ruleVersion FrrRuleVersion @relation(fields: [ruleVersionId], references: [id])
+
+  @@unique([entityId, reportingDate])
+}
+
+model MarketPrice {
+  id        String   @id @default(uuid())
+  symbol    String
+  market    String
+  priceDate DateTime
+  currency  String
+  closePrice Decimal @db.Decimal(18, 6)
+  source    String
+  createdAt DateTime @default(now())
+
+  @@unique([symbol, market, priceDate])
+}

@@ -1,0 +1,60 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: frr_app
+      POSTGRES_PASSWORD: frr_app_password
+      POSTGRES_DB: frr_ai_accounting
+    ports:
+      - "55433:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U frr_app -d frr_ai_accounting"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  web:
+    build: .
+    command: sh -c "npx prisma generate && npm run dev"
+    environment:
+      DATABASE_URL: postgresql://frr_app:frr_app_password@postgres:5432/frr_ai_accounting?schema=public
+      OLLAMA_API_BASE_URL: ${OLLAMA_API_BASE_URL:-https://ollama.com/api}
+      OLLAMA_API_KEY: ${OLLAMA_API_KEY:-}
+      OLLAMA_MAKER_MODEL: ${OLLAMA_MAKER_MODEL:-ollama/qwen3.5:397b-cloud}
+      OLLAMA_CHECKER_MODEL_1: ${OLLAMA_CHECKER_MODEL_1:-ollama/kimi-k2.5:cloud}
+      OLLAMA_CHECKER_MODEL_2: ${OLLAMA_CHECKER_MODEL_2:-ollama/qwen3-vl:235b-cloud}
+      UPLOAD_DIR: /app/storage/uploads
+    ports:
+      - "3000:3000"
+    volumes:
+      - .:/app
+      - /app/node_modules
+      - uploads:/app/storage/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  worker:
+    build: .
+    command: sh -c "npx prisma generate && npm run worker"
+    environment:
+      DATABASE_URL: postgresql://frr_app:frr_app_password@postgres:5432/frr_ai_accounting?schema=public
+      OLLAMA_API_BASE_URL: ${OLLAMA_API_BASE_URL:-https://ollama.com/api}
+      OLLAMA_API_KEY: ${OLLAMA_API_KEY:-}
+      OLLAMA_MAKER_MODEL: ${OLLAMA_MAKER_MODEL:-ollama/qwen3.5:397b-cloud}
+      OLLAMA_CHECKER_MODEL_1: ${OLLAMA_CHECKER_MODEL_1:-ollama/kimi-k2.5:cloud}
+      OLLAMA_CHECKER_MODEL_2: ${OLLAMA_CHECKER_MODEL_2:-ollama/qwen3-vl:235b-cloud}
+      UPLOAD_DIR: /app/storage/uploads
+    volumes:
+      - .:/app
+      - /app/node_modules
+      - uploads:/app/storage/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  postgres-data:
+  uploads:
